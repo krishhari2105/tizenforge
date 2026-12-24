@@ -48,6 +48,12 @@ pub fn android(package: &str, label: &str, version: &str, runtime: bool) -> Stri
     text
 }
 
+pub fn wrapped(package: &str, label: &str, version: &str, path: &std::path::Path) -> String {
+    let label = if line(label).is_empty() { package } else { label };
+    let name = format!("{} {}", line(label), line(version));
+    format!("{} Wrapped {}\n  Saved: {}", ui::success(), name.trim(), path.display())
+}
+
 pub fn name(id: &str) -> String {
     if id == SAMSUNG_HOME {
         return "Samsung Home".into();

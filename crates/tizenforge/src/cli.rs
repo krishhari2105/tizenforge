@@ -161,6 +161,25 @@ pub enum Commands {
         #[arg(long, env = "TV_ATL", default_value = apk::DEFAULT_ATL, help_heading = "Developer options", hide_default_value = true, hide_env_values = true)]
         atl: String,
     },
+    /// Convert an APK (and optional split APKs) into a TPK file without connecting to the TV.
+    #[command(
+        after_help = "Examples:\n  tizenforge wrap app.apk\n  tizenforge wrap app.apk -o app.tpk\n  tizenforge wrap base.apk split1.apk split2.apk"
+    )]
+    Wrap {
+        #[command(flatten)]
+        output: Output,
+        /// Base APK file to wrap
+        #[arg(value_name = "APK")]
+        apk: String,
+        /// Additional APKs for a split app
+        splits: Vec<String>,
+        /// Output TPK path. Defaults to <package>.tpk in the current folder
+        #[arg(short, long = "output", value_name = "FILE")]
+        out: Option<String>,
+        /// Sign with certificates here
+        #[arg(long = "sign-dir", env = "TV_SIGN_DIR", help_heading = "Developer options", hide_env_values = true, value_name = "DIR")]
+        sign_dir: Option<String>,
+    },
     /// Remove a package and its data. Uses root when the TV has it.
     #[command(after_help = "Examples:\n  tizenforge uninstall ssh\n  tizenforge uninstall org.smarttube.stable")]
     Uninstall {
@@ -390,7 +409,10 @@ pub fn require_host() -> Result<String> {
 
 // A log that follows takes the lock for each read, so other commands can use the TV between the reads.
 fn needs_lock(command: &Commands) -> bool {
-    !matches!(command, Commands::Lock { .. } | Commands::Ssh { .. } | Commands::Completions { .. } | Commands::Log { follow: true, .. })
+    !matches!(
+        command,
+        Commands::Lock { .. } | Commands::Ssh { .. } | Commands::Completions { .. } | Commands::Wrap { .. } | Commands::Log { follow: true, .. }
+    )
 }
 
 pub fn dispatch(args: Args) -> Result<i32> {
@@ -837,6 +859,16 @@ fn dispatch_unlocked(args: Args) -> Result<i32> {
             }
             Ok(0)
         }
+        Commands::Wrap { output, apk, splits, out, sign_dir } => {
+            let path = Path::new(&apk);
+            if !apk::is_apk(path)? {
+                return Err(Error::message(format!("{} is not an APK file", path.display())));
+            }
+            let apks: Vec<_> = std::iter::once(&apk).chain(&splits).map(Into::into).collect();
+            let result = apk::wrap_apk(&apks, out.as_deref().map(Path::new), sign_dir.as_deref())?;
+            output.print(&result, || output::wrapped(&result.package, &result.label, &result.version, &result.output))?;
+            Ok(0)
+        }
         Commands::Log { args, kernel, dlog, follow, lines } => {
             let session = rooted()?;
             if dlog {
@@ -1055,5 +1087,9 @@ mod tests {
             Commands::Install { splits, .. } if splits == ["a.apk", "b.apk"]
         ));
         assert!(matches!(command(&["tizenforge", "run", "app.apk", "--build"]), Commands::Run { build: true, .. }));
+        assert!(matches!(
+            command(&["tizenforge", "wrap", "base.apk", "a.apk", "-o", "out.tpk"]),
+            Commands::Wrap { apk, splits, out, .. } if apk == "base.apk" && splits == ["a.apk"] && out.as_deref() == Some("out.tpk")
+        ));
     }
 }
