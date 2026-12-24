@@ -382,6 +382,26 @@ pub fn install_apk(host: &dyn Host, apks: &[PathBuf], sign_dir: Option<&str>, co
     Ok(ApkResult { package: built.package_id, label: built.label, version: info.version_name.clone(), runtime_installed })
 }
 
+#[derive(Debug, Serialize)]
+pub struct WrapResult {
+    pub package: String,
+    pub label: String,
+    pub version: String,
+    pub output: PathBuf,
+    pub size: u64,
+}
+
+/// Builds a signed wrapper TPK from an APK and its split APKs without connecting to the TV.
+pub fn wrap_apk(apks: &[PathBuf], output: Option<&Path>, sign_dir: Option<&str>) -> Result<WrapResult> {
+    let app = crate::apk_build::open(apks)?;
+    let info = app.info();
+    crate::install::validate_package_id(&info.package)?;
+    tizenforge_apk_wrapper::package_id(&info.package)?;
+    let output = output.map(PathBuf::from).unwrap_or_else(|| PathBuf::from(format!("{}.tpk", info.package)));
+    let built = crate::apk_build::build_wrapper(&app, RUNTIME_ROOT, &output, sign_dir)?;
+    Ok(WrapResult { package: built.package_id, label: built.label, version: info.version_name.clone(), output, size: built.size })
+}
+
 /// Returns true when the build ID on the TV is not the local one, also for text that is no build ID.
 pub fn runtime_needs_install(tv: &str, local: &str) -> bool {
     let tv = tv.trim();
