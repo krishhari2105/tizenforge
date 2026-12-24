@@ -1,0 +1,80 @@
+name: Fork Release
+
+on:
+  push:
+    branches: [wrap-command]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            system: x86_64-linux
+          - runner: ubuntu-24.04-arm
+            system: aarch64-linux
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    steps:
+      - name: Free disk space
+        # The runner has about 14 GB free. The large builds need more.
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache /usr/local/share/boost /usr/local/.ghcup
+          df -h /
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+        with:
+          extra_nix_config: |
+            keep-going = true
+            log-lines = 200
+      - uses: cachix/cachix-action@v18
+        continue-on-error: true
+        with:
+          name: tizenforge
+          authToken: ${{ secrets.CACHIX_AUTH_TOKEN }}
+          skipPush: true
+          pushFilter: '(-source$|\.apk$|-android-cts-12$|android-sdk|androidsdk|androidenv|build-tools)'
+      - name: Build the static binary
+        id: meta
+        run: |
+          version=$(nix eval --raw .#packages.${{ matrix.system }}.tizenforge-static.version)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          nix build .#packages.${{ matrix.system }}.tizenforge-static
+          mkdir dist
+          install -m755 result/bin/tizenforge dist/tizenforge-${{ matrix.system }}
+          tar -czf dist/tizenforge-${{ matrix.system }}-licenses.tar.gz -C result/share/licenses tizenforge
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tizenforge-${{ matrix.system }}
+          path: dist/
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          cd dist
+          TAG="v${VERSION}-wrap"
+          chmod 755 tizenforge-*-linux
+          sha256sum -- tizenforge-* > SHA256SUMS
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" tizenforge-* SHA256SUMS --clobber
+          else
+            gh release create "$TAG" tizenforge-* SHA256SUMS --target "$GITHUB_SHA" --title "TizenForge ${VERSION} (with wrap)" \
+              --notes "Fork build of TizenForge ${VERSION} with the offline \`tizenforge wrap\` command (APK to TPK without connecting to the TV)."
+          fi
